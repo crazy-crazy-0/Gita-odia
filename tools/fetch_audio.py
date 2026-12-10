@@ -32,18 +32,54 @@ TOTAL = sum(COUNTS.values())
 
 OUT.mkdir(parents=True, exist_ok=True)
 
-if not TREE.exists():
-    with urllib.request.urlopen(
-        "https://api.github.com/repos/gita/gita/git/trees/main?recursive=1", timeout=60
-    ) as response:
-        TREE.write_bytes(response.read())
 
-tree = json.loads(TREE.read_text())
-expected = {
-    item["path"]: item.get("size", 0)
-    for item in tree["tree"]
-    if item["path"].endswith(".mp3") and "verse_recitation" in item["path"]
-}
+def load_expected():
+    """Upstream file sizes, for verifying each download.
+
+    Best effort: the listing comes from the GitHub API, which is rate limited per
+    IP. On a shared CI runner that budget is often already spent, so a failure
+    here must not fail the build -- it only downgrades the check from
+    "size must match upstream" to "the file must be a valid MP3".
+    """
+    try:
+        headers = {"User-Agent": "gita-audio-fetch"}
+        token = os.environ.get("GITHUB_TOKEN")
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        if TREE.exists():
+            data = TREE.read_bytes()
+        else:
+            request = urllib.request.Request(
+                "https://api.github.com/repos/gita/gita/git/trees/main?recursive=1",
+                headers=headers,
+            )
+            with urllib.request.urlopen(request, timeout=60) as response:
+                data = response.read()
+            TREE.parent.mkdir(parents=True, exist_ok=True)
+            TREE.write_bytes(data)
+        tree = json.loads(data)
+        return {
+            item["path"]: item.get("size", 0)
+            for item in tree["tree"]
+            if item["path"].endswith(".mp3") and "verse_recitation" in item["path"]
+        }
+    except Exception as exc:  # noqa: BLE001
+        print(f"warning: could not read the upstream file list ({exc})")
+        print("warning: continuing without size verification")
+        return {}
+
+
+# Fast path: a restored CI cache makes every file present, and there is nothing
+# to verify or download. Skip the API entirely in that case.
+already = sum(
+    1 for c, n in COUNTS.items() for v in range(1, n + 1) if (OUT / str(c) / f"{v}.mp3").exists()
+)
+if already == TOTAL:
+    print(f"already complete: {already}/{TOTAL}")
+    print("DONE")
+    sys.exit(0)
+
+expected = load_expected()
 
 jobs = []
 for chapter, count in COUNTS.items():

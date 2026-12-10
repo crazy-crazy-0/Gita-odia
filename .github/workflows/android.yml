@@ -36,10 +36,16 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/audio-src
-          key: audio-${{ hashFiles('tools/fetch_audio.py') }}
+          # Static key on purpose: editing the fetch script should not discard
+          # 116 MB of already-downloaded audio. The corpus itself is fixed.
+          key: audio-v1
           restore-keys: audio-
 
       - name: Fetch recitation audio
+        env:
+          # Authenticates the upstream file listing; unauthenticated calls from
+          # shared runner IPs hit GitHub's hourly rate limit.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           for attempt in 1 2 3 4; do
             if python3 tools/fetch_audio.py 600; then
